@@ -37,8 +37,34 @@ type scanResponse struct {
 }
 
 func main() {
+	cliPath := flag.String("cli", "", "run CLI scan on the given path and exit")
 	addr := flag.String("addr", "127.0.0.1:8765", "listen address (use 127.0.0.1 only)")
 	flag.Parse()
+
+	if *cliPath != "" {
+		log.Printf("Starting CLI scan for: %s", *cliPath)
+		start := time.Now()
+		root, err := scanDirWithProgress(*cliPath, nil)
+		if err != nil {
+			log.Fatalf("Scan failed: %v", err)
+		}
+
+		var countFolders func(n *node) int
+		countFolders = func(n *node) int {
+			if n == nil || n.Children == nil {
+				return 0
+			}
+			count := 1 // Count this folder
+			for _, c := range n.Children {
+				count += countFolders(c)
+			}
+			return count
+		}
+
+		folderCount := countFolders(root)
+		log.Printf("Scan completed in %v. Total folders (with contents): %d", time.Since(start), folderCount)
+		return
+	}
 
 	host, _, err := net.SplitHostPort(*addr)
 	if err != nil {
