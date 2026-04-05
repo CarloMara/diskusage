@@ -193,16 +193,12 @@ func handleScanStream(w http.ResponseWriter, r *http.Request) {
 	flusher.Flush()
 }
 
-var sema = make(chan struct{}, 64)
-
 func scanDirWithProgress(path string, visit func(string)) (*node, error) {
 	if visit != nil {
 		visit(path)
 	}
 	
-	sema <- struct{}{}
 	fi, err := os.Lstat(path)
-	<-sema
 	
 	if err != nil {
 		return nil, err
@@ -218,9 +214,7 @@ func scanDirWithProgress(path string, visit func(string)) (*node, error) {
 		return &node{Name: name, Path: path, Size: fi.Size()}, nil
 	}
 	
-	sema <- struct{}{}
 	entries, err := os.ReadDir(path)
-	<-sema
 	
 	if err != nil {
 		return &node{Name: name, Path: path, Size: 0}, nil
@@ -229,7 +223,7 @@ func scanDirWithProgress(path string, visit func(string)) (*node, error) {
 	var total int64
 	
 	var wg sync.WaitGroup
-	var mu sync.Mutex
+	ch := make(chan *node, len(entries))
 
 	for _, e := range entries {
 		full := filepath.Join(path, e.Name())
@@ -240,13 +234,19 @@ func scanDirWithProgress(path string, visit func(string)) (*node, error) {
 			if err != nil || child == nil {
 				return
 			}
-			mu.Lock()
-			children = append(children, child)
-			total += child.Size
-			mu.Unlock()
+			ch <- child
 		}(full)
 	}
-	wg.Wait()
+	
+	go func() {
+		wg.Wait()
+		close(ch)
+	}()
+
+	for child := range ch {
+		children = append(children, child)
+		total += child.Size
+	}
 
 	sort.Slice(children, func(i, j int) bool {
 		if children[i].Size != children[j].Size {
